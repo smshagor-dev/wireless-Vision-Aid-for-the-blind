@@ -143,3 +143,20 @@ This creates the git-ignored files:
 - `deployment/rpi/wvab_edge.env`
 
 Flash `esp32_cam_stream.ino` with the generated header and start the Raspberry Pi edge server from the same compatible source revision. After a protocol change, update/reflash both peers together.
+
+## Research branch hardening and limitations
+
+Rejected ciphertext or headers do not create or evict authenticated frame
+assemblies or overwrite their nonce. Only validated new chunks update activity.
+Receiver housekeeping and completed-frame watchdog checks run at the start of
+every receive iteration, including during continuous rejected traffic. A
+rejected retired-session bind cannot retire the currently active session.
+
+Replay persistence is **bounded**, not an unbounded replay guarantee: after
+an entry is evicted, the old auth counter is no longer remembered. v2 also
+does not persist each completed video serial; restart acceptance relies on the
+fresh authenticated sender baseline. A captured previously unseen auth refresh
+may therefore carry a stale baseline following restart. These limitations must
+be included in any research claims; challenge-bound admission or credential
+epoch rotation is needed for stronger guarantees. Random nonce uniqueness
+is probabilistic, not a proof of uniqueness over unlimited deployments.

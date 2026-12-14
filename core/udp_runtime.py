@@ -603,10 +603,10 @@ class UDPVisionServer:
 
     def _bind_session(self, addr, session_id, now):
         current = self.sessions.get(addr)
-        if current is not None and current["session_id"] != session_id:
-            self._retire_session(addr, current["session_id"])
         if (addr, session_id) in self.retired_sessions:
             return False
+        if current is not None and current["session_id"] != session_id:
+            self._retire_session(addr, current["session_id"])
         if current is None and len(self.sessions) >= MAX_AUTH_CLIENTS:
             oldest_addr = min(self.sessions, key=lambda key: self.sessions[key]["last_seen"])
             old = self.sessions.pop(oldest_addr)
@@ -626,7 +626,6 @@ class UDPVisionServer:
             return False
         if time.monotonic() - state["authenticated_at"] > self.auth_ttl_s:
             return False
-        state["last_seen"] = time.monotonic()
         return True
 
     def _handle_auth(self, session_id: int, header: bytes, payload: bytes, addr) -> bool:
@@ -810,9 +809,7 @@ class UDPVisionServer:
         base_nonce = payload[:NONCE_SIZE]
         tag = payload[NONCE_SIZE:NONCE_SIZE + TAG_SIZE]
         ciphertext = payload[NONCE_SIZE + TAG_SIZE:]
-        if entry["base_nonce"] is None:
-            entry["base_nonce"] = base_nonce
-        elif not hmac.compare_digest(base_nonce, entry["base_nonce"]):
+        if entry["base_nonce"] is not None and not hmac.compare_digest(base_nonce, entry["base_nonce"]):
             raise ValueError("frame chunks use inconsistent base nonces")
         cipher = self.AES.new(
             self.udp_key,
@@ -820,7 +817,83 @@ class UDPVisionServer:
             nonce=_derive_nonce(base_nonce, chunk_index),
         )
         cipher.update(header)
-        return cipher.decrypt_and_verify(ciphertext, tag)
+        plain = cipher.decrypt_and_verify(ciphertext, tag)
+        entry["base_nonce"] = base_nonce
+        return plain
+
+    def _ingest_data_chunk(self, frame_buffers, addr, header, payload):
+        """Authenticate before mutating bounded assembly state.
+
+        Returns (status, completed_bytes_or_none). The caller validates any
+        capture envelope and commits a completed frame before decoding.
+        """
+        try:
+            session_id, frame_id, total, index, size = unpack_header(header)
+        except ValueError:
+            return "invalid_shape", None
+        if frame_id == AUTH_FRAME_ID or not valid_frame_shape(total, index, size, len(header) + len(payload)):
+            return "invalid_shape", None
+        if not self._is_authed(addr, session_id):
+            return "unauthenticated", None
+        replay_key = (addr, session_id)
+        if not frame_id_is_newer(frame_id, self.last_completed_frame.get(replay_key)):
+            return "replay", None
+        key = (addr, session_id, frame_id)
+        now = time.monotonic()
+        entry = frame_buffers.get(key)
+        if entry is not None and now - entry["created"] > FRAME_BUFFER_TIMEOUT_S:
+            frame_buffers.pop(key, None)
+            entry = None
+        # Work on an isolated nonce field until the GCM tag has been verified.
+        candidate = {"base_nonce": entry["base_nonce"] if entry is not None else None}
+        try:
+            plain = self._decrypt_chunk(header, payload, candidate, index)
+        except Exception:
+            return "invalid_crypto", None
+        if entry is not None and entry["total"] != total:
+            return "conflicting_shape", None
+        if entry is None:
+            self._evict_excess_frames(frame_buffers, addr, session_id)
+            entry = {"total": total, "chunks": {}, "created": now,
+                     "base_nonce": candidate["base_nonce"], "bytes": 0}
+            frame_buffers[key] = entry
+        existing = entry["chunks"].get(index)
+        if existing is not None:
+            return ("duplicate" if hmac.compare_digest(existing, plain) else "conflicting_chunk"), None
+        if entry["bytes"] + len(plain) > MAX_FRAME_BYTES:
+            frame_buffers.pop(key, None)
+            return "oversize", None
+        entry["chunks"][index] = plain
+        entry["bytes"] += len(plain)
+        self.last_valid_packet_mono = now
+        if self.require_auth:
+            self.sessions[addr]["last_seen"] = now
+        if len(entry["chunks"]) != total:
+            return "partial", None
+        data = b"".join(entry["chunks"][i] for i in range(total))
+        frame_buffers.pop(key, None)
+        return "complete", data
+
+    def _commit_completed_frame(self, frame_buffers, addr, session_id, frame_id):
+        self.last_completed_frame[(addr, session_id)] = frame_id
+        for stale_key in list(frame_buffers):
+            if (stale_key[0] == addr and stale_key[1] == session_id
+                    and not frame_id_is_newer(stale_key[2], frame_id)):
+                frame_buffers.pop(stale_key, None)
+
+    def _maintain_receiver(self, frame_buffers, last_cleanup):
+        """Run independently of packet acceptance (including rejected traffic)."""
+        now = time.monotonic()
+        if self.remote_cevg_enabled:
+            for source_addr, session in tuple(self.sessions.items()):
+                self._send_clock_challenge(source_addr, session["session_id"])
+        if now - last_cleanup >= 1.0:
+            self._cleanup_state(frame_buffers)
+            last_cleanup = now
+        frame_idle = now - self.last_frame_mono
+        if self.watchdog_server_frame_idle_s > 0 and frame_idle > self.watchdog_server_frame_idle_s:
+            raise RuntimeError(f"watchdog: no completed video frame for {frame_idle:.1f}s")
+        return last_cleanup
 
     def _set_language(self, language):
         language = str(language or "").strip().lower()
@@ -1042,6 +1115,7 @@ class UDPVisionServer:
 
         try:
             while not stop_event.is_set():
+                last_cleanup = self._maintain_receiver(frame_buffers, last_cleanup)
                 packet = addr = None
                 try:
                     packet, addr = self.sock.recvfrom(65536)
@@ -1080,56 +1154,8 @@ class UDPVisionServer:
                             )
                         continue
 
-                    if not valid_frame_shape(total_chunks, chunk_index, payload_size, len(packet)):
-                        continue
-                    if not self._is_authed(addr, session_id):
-                        continue
-                    replay_key = (addr, session_id)
-                    if not frame_id_is_newer(frame_id, self.last_completed_frame.get(replay_key)):
-                        continue
-
-                    key = (addr, session_id, frame_id)
-                    entry = frame_buffers.get(key)
-                    if entry is None:
-                        self._evict_excess_frames(frame_buffers, addr, session_id)
-                        entry = {
-                            "total": total_chunks,
-                            "chunks": {},
-                            "created": time.monotonic(),
-                            "base_nonce": None,
-                            "bytes": 0,
-                        }
-                        frame_buffers[key] = entry
-                    elif entry["total"] != total_chunks:
-                        frame_buffers.pop(key, None)
-                        continue
-
-                    try:
-                        plain = self._decrypt_chunk(header, payload, entry, chunk_index)
-                    except Exception:
-                        frame_buffers.pop(key, None)
-                        continue
-
-                    existing = entry["chunks"].get(chunk_index)
-                    if existing is not None:
-                        if not hmac.compare_digest(existing, plain):
-                            frame_buffers.pop(key, None)
-                        continue
-                    if entry["bytes"] + len(plain) > MAX_FRAME_BYTES:
-                        frame_buffers.pop(key, None)
-                        continue
-                    entry["chunks"][chunk_index] = plain
-                    entry["bytes"] += len(plain)
-                    self.last_valid_packet_mono = time.monotonic()
-
-                    if len(entry["chunks"]) == total_chunks:
-                        try:
-                            data = b"".join(entry["chunks"][index] for index in range(total_chunks))
-                        except KeyError:
-                            frame_buffers.pop(key, None)
-                            continue
-
-                        frame_buffers.pop(key, None)
+                    status, data = self._ingest_data_chunk(frame_buffers, addr, header, payload)
+                    if status == "complete":
                         sender_tick_us = None
                         if self.capture_metadata_v3:
                             try:
@@ -1143,14 +1169,7 @@ class UDPVisionServer:
                             # Sender uptime is authenticated frame metadata,
                             # NOT a synchronized end-to-end freshness proof.
                             self.last_capture_tick_us = sender_tick_us
-                        self.last_completed_frame[replay_key] = frame_id
-                        for stale_key in list(frame_buffers):
-                            if (
-                                stale_key[0] == addr
-                                and stale_key[1] == session_id
-                                and not frame_id_is_newer(stale_key[2], frame_id)
-                            ):
-                                frame_buffers.pop(stale_key, None)
+                        self._commit_completed_frame(frame_buffers, addr, session_id, frame_id)
 
                         frame = self.cv2.imdecode(
                             self.np.frombuffer(data, dtype=self.np.uint8),
@@ -1204,16 +1223,6 @@ class UDPVisionServer:
                             if self.cv2.waitKey(1) & 0xFF == ord("q"):
                                 stop_event.set()
 
-                now = time.monotonic()
-                if self.remote_cevg_enabled:
-                    for source_addr, session in tuple(self.sessions.items()):
-                        self._send_clock_challenge(source_addr, session["session_id"])
-                if now - last_cleanup >= 1.0:
-                    self._cleanup_state(frame_buffers)
-                    last_cleanup = now
-                frame_idle = now - self.last_frame_mono
-                if self.watchdog_server_frame_idle_s > 0 and frame_idle > self.watchdog_server_frame_idle_s:
-                    raise RuntimeError(f"watchdog: no completed video frame for {frame_idle:.1f}s")
         finally:
             stop_event.set()
             self.control_stop.set()
