@@ -1,0 +1,54 @@
+name: WVAB verified evidence analysis
+on:
+  push:
+    branches: [research/cevg-evidence-valid-guidance]
+    paths:
+      - research/analyze_measured_evidence.py
+      - tests/test_measured_evidence_analysis.py
+      - .github/workflows/wvab-research-analysis.yml
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Completed evidence workflow run ID
+        required: true
+        default: '49404877256'
+      source_revision:
+        description: Measured source SHA
+        required: true
+        default: '47b02d172145b2202a48f16c2814ab519cabf14e'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest==9.1.1 matplotlib==3.10.8
+      - run: python -m pytest -q tests/test_measured_evidence_analysis.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run || '49404877256' }}
+          name: wvab-v2-measured-software-evidence
+          path: input-evidence/software
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run || '49404877256' }}
+          name: wvab-longer-paced-software-evidence
+          path: input-evidence/longer
+      - name: Validate data and generate publication plots
+        env:
+          SOURCE_REVISION: ${{ inputs.source_revision || '47b02d172145b2202a48f16c2814ab519cabf14e' }}
+        run: python -m research.analyze_measured_evidence --software input-evidence/software --longer input-evidence/longer --revision "$SOURCE_REVISION" --out analysis-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wvab-verified-statistics-and-figures
+          path: analysis-evidence/
+          retention-days: 90
+          if-no-files-found: error

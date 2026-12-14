@@ -69,7 +69,9 @@ void main() {
   testWidgets('first launch requires name and completes local onboarding without a backend', (tester) async {
     final speech = _FakeSpeechService();
     final controller = _controller(onboarded: false, speech: speech);
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
 
     await tester.pumpWidget(WvabMobileApp(controller: controller));
     expect(find.byKey(const Key('onboarding-name')), findsOneWidget);
@@ -100,7 +102,9 @@ void main() {
 
   testWidgets('home matches approved assistance-first proportions', (tester) async {
     final controller = _controller();
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
     await tester.pumpWidget(WvabMobileApp(controller: controller));
 
     expect(find.text('WVAB'), findsOneWidget);
@@ -120,7 +124,9 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final controller = _controller();
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
     await tester.pumpWidget(WvabMobileApp(controller: controller));
     expect(find.byKey(const Key('home-start-circle')), findsOneWidget);
     expect(find.byKey(const Key('home-status-bar')), findsOneWidget);
@@ -129,7 +135,9 @@ void main() {
 
   testWidgets('language selection changes the app and exposes expanded language search', (tester) async {
     final controller = _controller();
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
     await tester.pumpWidget(WvabMobileApp(controller: controller));
     await tester.tap(find.byKey(const Key('language-button')));
     await _pumpNavigation(tester);
@@ -144,7 +152,9 @@ void main() {
 
   testWidgets('settings keeps the fixed bottom navigation and save action', (tester) async {
     final controller = _controller();
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
     await tester.pumpWidget(WvabMobileApp(controller: controller));
     await tester.tap(find.text('Settings'));
     await _pumpNavigation(tester);
@@ -165,7 +175,9 @@ void main() {
 
   testWidgets('about legal help and contact pages are functional', (tester) async {
     final controller = _controller();
-    await controller.initialize();
+    // AssetBundle initialization needs real async I/O, outside fake time.
+    await tester.runAsync(() => controller.initialize());
+    addTearDown(controller.dispose);
     await tester.pumpWidget(MaterialApp(home: AboutScreen(controller: controller)));
 
     expect(find.byKey(const Key('about-privacy')), findsOneWidget);
