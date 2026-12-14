@@ -19,6 +19,7 @@ from core.udp_auth_state import (
     encode_auth_payload,
     previous_frame_id,
 )
+from core.durable_replay import DurableReplayStore
 from core.udp_protocol import (
     AUTH_FRAME_ID,
     HEADER_SIZE,
@@ -51,8 +52,29 @@ class UDPVisionServer(_runtime.UDPVisionServer):
         if not replay_path:
             raise RuntimeError("WVAB_UDP_REPLAY_STATE_PATH must not be empty")
         replay_limit = int(os.environ.get("WVAB_UDP_REPLAY_MAX_SESSIONS", "4096"))
-        self.replay_state = ReplayStateStore(replay_path, max_sessions=replay_limit)
-        self.logger.info("Persistent UDP replay state: %s", replay_path)
+        strict = _runtime._bool_env("WVAB_UDP_DURABLE_REPLAY", "0")
+        if strict:
+            if not (self.require_auth and self.encrypt_udp):
+                raise RuntimeError("durable replay requires encrypted authenticated transport")
+            durable_path = os.environ.get("WVAB_UDP_DURABLE_REPLAY_PATH", "").strip()
+            if not durable_path:
+                raise RuntimeError("durable replay requires an explicit database path")
+            self.replay_state = DurableReplayStore(durable_path, max_sessions=replay_limit)
+        else:
+            self.replay_state = ReplayStateStore(replay_path, max_sessions=replay_limit)
+        self.logger.info("Persistent UDP replay state: %s", self.replay_state.path)
+
+    def _commit_completed_frame(self, frame_buffers, addr, session_id, frame_id):
+        # Durable admission is committed before the decoder or speech path.
+        # A storage failure or stale serial must not release a frame.
+        if isinstance(self.replay_state, DurableReplayStore):
+            try:
+                if not self.replay_state.record_completed_frame(session_id, frame_id):
+                    return False
+            except Exception:
+                self.logger.exception("Durable frame admission failed")
+                return False
+        return super()._commit_completed_frame(frame_buffers, addr, session_id, frame_id)
 
     def _translate(self, class_name, language=None):
         language = language or self.language

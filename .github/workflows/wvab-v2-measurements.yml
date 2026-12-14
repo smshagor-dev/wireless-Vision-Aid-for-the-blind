@@ -23,9 +23,11 @@ jobs:
       - run: python -m pip install -r requirements-ci.txt
       - name: Verify policy and transport regressions
         run: |
-          python -m pytest -q tests/test_navigation_state_contract.py tests/test_research_udp_v2_benchmark.py tests/test_udp_crypto.py tests/test_udp_sessions.py tests/test_udp_protocol.py tests/test_remote_guidance_release.py tests/test_receiver_faults.py tests/test_udp_auth_state.py tests/test_udp_clock_exchange.py
+          python -m pytest -q tests/test_navigation_state_contract.py tests/test_research_udp_v2_benchmark.py tests/test_udp_crypto.py tests/test_udp_sessions.py tests/test_udp_protocol.py tests/test_remote_guidance_release.py tests/test_receiver_faults.py tests/test_udp_auth_state.py tests/test_udp_clock_exchange.py tests/test_durable_replay.py tests/test_durable_replay_model.py
       - name: Collect raw measured software data
         run: |
+          python -m research.check_durable_replay_model --out research-evidence/durable_model.json
+          python -m research.benchmark_durable_replay --runs 5 --frames 300 --out research-evidence/durable-replay
           python -m research.benchmark_receiver_faults --runs 5 --frames 200 --out research-evidence/receiver-faults
           python -m research.check_navigation_contract --out research-evidence/navigation_model.json
           python -m research.benchmark_secure_udp_v2 --runs 5 --frames 100 --out research-evidence/udp-v2

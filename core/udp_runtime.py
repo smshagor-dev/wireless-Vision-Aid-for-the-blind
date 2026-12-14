@@ -880,6 +880,7 @@ class UDPVisionServer:
             if (stale_key[0] == addr and stale_key[1] == session_id
                     and not frame_id_is_newer(stale_key[2], frame_id)):
                 frame_buffers.pop(stale_key, None)
+        return True
 
     def _maintain_receiver(self, frame_buffers, last_cleanup):
         """Run independently of packet acceptance (including rejected traffic)."""
@@ -1169,7 +1170,8 @@ class UDPVisionServer:
                             # Sender uptime is authenticated frame metadata,
                             # NOT a synchronized end-to-end freshness proof.
                             self.last_capture_tick_us = sender_tick_us
-                        self._commit_completed_frame(frame_buffers, addr, session_id, frame_id)
+                        if not self._commit_completed_frame(frame_buffers, addr, session_id, frame_id):
+                            continue
 
                         frame = self.cv2.imdecode(
                             self.np.frombuffer(data, dtype=self.np.uint8),

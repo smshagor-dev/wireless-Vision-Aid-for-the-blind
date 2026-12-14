@@ -160,3 +160,26 @@ may therefore carry a stale baseline following restart. These limitations must
 be included in any research claims; challenge-bound admission or credential
 epoch rotation is needed for stronger guarantees. Random nonce uniqueness
 is probabilistic, not a proof of uniqueness over unlimited deployments.
+
+## Optional durable frame admission (research mode)
+
+Set `WVAB_UDP_DURABLE_REPLAY=1` and an explicit
+`WVAB_UDP_DURABLE_REPLAY_PATH=/persistent/private/wvab-epoch.sqlite` on an
+encrypted/authenticated Python receiver. Use a fresh credential epoch and a
+private persistent directory; do not migrate an old JSON store as if it
+contained completed frame history. SQLite FULL synchronous transactions
+commit frame watermarks before decoding or speech. Fresh auth counters with
+stale baselines are consumed but rejected. Session entries are never evicted;
+capacity exhaustion denies new sessions. Frame ID wrap within the same session
+is denied; restart the sender with a fresh session before exhaustion. This
+mode is opt-in and does not change the v2 wire format or default deployments.
+
+Availability costs include transaction latency, storage wear, full-store
+rejection and fail-closed storage errors. Use a single credential epoch per
+database. Loss, rollback, corruption, replacement or unauthorized access to
+the database invalidates the guarantee; rotate credentials and provision a
+new store if state is lost. No claim is made about previously unseen valid
+packets, source freshness, malicious authenticated senders, physical safety,
+or actual sudden-power-loss durability on a specific device. The protocol is
+not challenge-bound session authentication. Device-specific testing remains
+required.
