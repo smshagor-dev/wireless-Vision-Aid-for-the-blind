@@ -27,7 +27,7 @@ from core.font_paths import overlay_font_candidates
 from core.proximity import classify_bbox_proximity
 from core.capture_metadata import extract_capture_envelope
 from core.udp_capture_trace import write_capture_trace
-from core.audio_timing_trace import record_tts_timing
+from core.audio_timing_trace import record_tts_timing, record_tts_event
 from core.sync_interval_trace import write_sync_interval
 from core.evidence_gate import GateConfig
 from core.remote_guidance_release import release_remote_guidance, release_remote_obstacle_warning
@@ -353,6 +353,7 @@ class UDPVisionServer:
         self.last_capture_tick_us = None
         self.capture_trace_path = os.environ.get("WVAB_RESEARCH_UDP_CAPTURE_TRACE_PATH", "").strip()
         self.audio_trace_path = os.environ.get("WVAB_RESEARCH_TTS_TIMING_TRACE_PATH", "").strip()
+        self.audio_event_path = os.environ.get("WVAB_RESEARCH_TTS_EVENT_PATH", "").strip()
         self.sync_trace_path = os.environ.get("WVAB_RESEARCH_SYNC_TRACE_PATH", "").strip()
         self._current_capture_context = None
         self.remote_cevg_enabled = _bool_env("WVAB_RESEARCH_REMOTE_CEVG_ENABLED", "0")
@@ -535,20 +536,40 @@ class UDPVisionServer:
     def _resolve_speech_language(self, requested):
         return requested if requested in self._installed_tts_languages() else "en"
 
+    def _trace_speech_event(self, payload, event, timestamp=None):
+        path = getattr(self, "audio_event_path", "")
+        if not path or payload[2] is None:
+            return
+        try:
+            session_id, frame_id, capture_us = payload[2]
+            record_tts_event(
+                path, session_id=session_id, frame_id=frame_id,
+                sender_capture_tick_us=capture_us,
+                enqueue_monotonic_s=payload[1],
+                event=event,
+                event_monotonic_s=time.monotonic() if timestamp is None else timestamp,
+            )
+        except (OSError, ValueError) as exc:
+            self.logger.warning("TTS event trace unavailable: %s", type(exc).__name__)
+
     def _tts_worker(self):
         stale_s = float(os.environ.get("WVAB_UDP_TTS_STALE_MS", "700")) / 1000.0
         while not self.tts_stop.is_set():
             try:
-                text, created, context = self.speech_queue.get(timeout=0.2)
+                payload = self.speech_queue.get(timeout=0.2)
+                text, created, context = payload
             except queue.Empty:
                 continue
             if stale_s > 0 and time.monotonic() - created > stale_s:
+                self._trace_speech_event(payload, "dropped_stale")
                 continue
             try:
                 tts_started = time.monotonic()
+                self._trace_speech_event(payload, "engine_call_start", tts_started)
                 self.tts_engine.say(text)
                 self.tts_engine.runAndWait()
                 tts_finished = time.monotonic()
+                self._trace_speech_event(payload, "engine_return", tts_finished)
                 if self.audio_trace_path and context is not None:
                     try:
                         session_id, frame_id, capture_us = context
@@ -563,6 +584,7 @@ class UDPVisionServer:
                     except (OSError, ValueError) as exc:
                         self.logger.warning("TTS trace unavailable: %s", type(exc).__name__)
             except Exception:
+                self._trace_speech_event(payload, "engine_error")
                 self.logger.exception("TTS error")
 
     def _speak(self, text):
@@ -571,12 +593,20 @@ class UDPVisionServer:
         payload = (text, time.monotonic(), self._current_capture_context)
         try:
             self.speech_queue.put_nowait(payload)
+            self._trace_speech_event(payload, "enqueued", payload[1])
         except queue.Full:
             try:
-                self.speech_queue.get_nowait()
+                displaced = self.speech_queue.get_nowait()
+            except queue.Empty:
+                # The worker may have consumed the old item since put failed.
+                displaced = None
+            if displaced is not None:
+                self._trace_speech_event(displaced, "dropped_replaced")
+            try:
                 self.speech_queue.put_nowait(payload)
-            except Exception:
-                pass
+                self._trace_speech_event(payload, "enqueued", payload[1])
+            except queue.Full:
+                self._trace_speech_event(payload, "dropped_queue_full")
 
     def _stop_tts(self):
         self.tts_stop.set()
