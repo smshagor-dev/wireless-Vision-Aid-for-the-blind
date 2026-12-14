@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/controllers/app_controller.dart';
 import '../../core/models/app_settings.dart';
+import '../../core/telemetry/research_telemetry.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/ui_metrics.dart';
 import '../../core/transport/esp32_frame_receiver.dart';
@@ -257,26 +258,34 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Future<void> _processPhoneFrame(CameraImage image, int rotationDegrees, int generation) async {
     if (!_canProcessFrame(generation)) return;
+    final span = ResearchTelemetry.instance.begin('phone_admitted_frame_processing');
+    var success = false;
     try {
       final prepared = _phonePreprocessor.preprocess(image, rotationDegrees: rotationDegrees);
       await _runInference(prepared, generation);
+      success = _isCurrentSource(generation);
     } catch (error, stackTrace) {
       debugPrint('WVAB phone-frame processing failed: $error\n$stackTrace');
       if (_isCurrentSource(generation) && mounted) setState(() => _error = error.toString());
     } finally {
+      span?.finish(success: success);
       _processingFrame = false;
     }
   }
 
   Future<void> _processEsp32Frame(Uint8List jpeg, int generation) async {
     if (!_canProcessFrame(generation)) return;
+    final span = ResearchTelemetry.instance.begin('esp32_admitted_frame_processing');
+    var success = false;
     try {
       final prepared = _jpegPreprocessor.preprocess(jpeg);
       await _runInference(prepared, generation);
+      success = _isCurrentSource(generation);
     } catch (error, stackTrace) {
       debugPrint('WVAB ESP32-frame processing failed: $error\n$stackTrace');
       if (_isCurrentSource(generation) && mounted) setState(() => _error = error.toString());
     } finally {
+      span?.finish(success: success);
       _processingFrame = false;
     }
   }
