@@ -45,3 +45,9 @@ latencies are not imputed. Separate host configurations and evidence tiers.
 The Flutter telemetry tests and analyzer passed on the measured source, but
 the pre-existing widget suite timed out, so the APK gate did not execute.
 No physical-device data is available.
+
+## Analysis and build verification
+
+Analysis workflow [49412582622](https://github.com/smshagor-dev/wireless-Vision-Aid-for-the-blind/actions/runs/49412582622) completed successfully, with 69 comparisons and three figures in PNG and SVG. [Artifact 16818118024](https://github.com/smshagor-dev/wireless-Vision-Aid-for-the-blind/actions/runs/49412582622/artifacts/16818118024), downloaded ZIP SHA-256 `ba9a052ec43b0be8f7d966c44be1e46daa82d045b61a878a60b845fad3f7e892`. Manifest-declared checksums verified against the actual ZIP bytes on 2026-12-15. The original 825a8f3 ZIP was also checked and its logged means, loss counts and zero socket errors independently recomputed from run-summary CSV. Prefer the newer analyzed dataset for manuscript tables; do not mix revisions.
+
+At analysis-source commit fea78a280b94d1e8a7982e33fbe32f1b0963f94f, [Flutter analyze, tests and standalone release APK](https://github.com/smshagor-dev/wireless-Vision-Aid-for-the-blind/actions/runs/49412594953) completed successfully after the widget harness fix. [Python/C++/ESP32 CI](https://github.com/smshagor-dev/wireless-Vision-Aid-for-the-blind/actions/runs/49412594920) also completed successfully. These are build/software checks, not Android or ESP32 physical timing results.

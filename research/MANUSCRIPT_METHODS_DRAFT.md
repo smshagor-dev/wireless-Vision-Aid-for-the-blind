@@ -1,4 +1,6 @@
-# Manuscript working draft — research protocol and methods (not submission ready)
+# Historical field-study protocol — superseded for software-only manuscript
+
+Current software-validation article: [MANUSCRIPT_SOFTWARE_VALIDATION_DRAFT.md](MANUSCRIPT_SOFTWARE_VALIDATION_DRAFT.md). The following retains the original physical-study protocol, not the current implementation status.
 
 **Proposed title:** Evidence-Valid Offline Wearable Vision Guidance Under Authenticated Sensor Delay and Perception Uncertainty
 
@@ -53,7 +55,7 @@ The empirical objective is to reduce unsupported issued instructions while prote
 6. Emit `GUIDE` only if all required checks pass. Otherwise emit `DEGRADED` or preserve existing `STOP` for missing camera/localization/path.
 7. Record decisions and timestamps without storing private image content; attach independent action ground truth out-of-band for evaluation.
 
-Current boundary: research code contains the authenticated metadata envelope and offset model, but there is **no live authenticated four-timestamp exchange or remote online CEVG guide-release integration**.
+Current boundary: the opt-in v3 capture envelope, authenticated four-timestamp exchange and remote descriptive-warning release integration are implemented; actual hardware interoperation and source-clock/exposure validation remain pending. The remote gate does not certify directional navigation.
 
 ## 5. Experimental design (prespecified)
 

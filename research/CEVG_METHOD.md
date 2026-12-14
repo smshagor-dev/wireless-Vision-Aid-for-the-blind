@@ -1,5 +1,7 @@
 # Experimental CEVG evidence gate
 
+Status note (2026-12-15): the initial design history below predates the implemented opt-in v3 clock exchange and remote descriptive-warning release; see the final section for current scope. Physical capture-clock validation is still pending.
+
 This branch adds a cross-layer **eligibility gate** for actionable, metric/directional
 navigation guidance. It is **not** a new detector, cryptographic primitive,
 calibrated confidence estimator, or certified mobility safety controller.
