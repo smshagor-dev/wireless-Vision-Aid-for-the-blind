@@ -66,6 +66,8 @@ def release_remote_obstacle_warning(
         return Decision("ABSTAIN", "capture_could_be_in_future", None)
     if age < 0 or age > config.max_age_s:
         return Decision("ABSTAIN", "stale_observation", age)
-    if not math.isfinite(confidence) or confidence < config.min_confidence:
+    if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+        return Decision("ABSTAIN", "invalid_confidence", age)
+    if confidence < config.min_confidence:
         return Decision("ABSTAIN", "low_confidence", age)
     return Decision("GUIDE", "fresh_authenticated_obstacle_warning", age)

@@ -1,0 +1,36 @@
+name: WVAB v2 measured software evidence
+on:
+  push:
+    branches: [research/cevg-evidence-valid-guidance]
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'research/**'
+      - 'tests/**'
+      - '.github/workflows/wvab-v2-measurements.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measured-loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-ci.txt
+      - name: Verify policy and transport regressions
+        run: |
+          python -m pytest -q tests/test_navigation_state_contract.py tests/test_research_udp_v2_benchmark.py tests/test_udp_crypto.py tests/test_udp_sessions.py tests/test_udp_protocol.py tests/test_remote_guidance_release.py
+      - name: Collect raw measured software data
+        run: |
+          python -m research.check_navigation_contract --out research-evidence/navigation_model.json
+          python -m research.benchmark_secure_udp_v2 --runs 5 --frames 100 --out research-evidence/udp-v2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wvab-v2-measured-software-evidence
+          path: research-evidence/
+          if-no-files-found: error
+          retention-days: 90

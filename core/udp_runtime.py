@@ -116,6 +116,14 @@ def _derive_nonce(base_nonce: bytes, chunk_index: int) -> bytes:
     return bytes(nonce)
 
 
+def encode_data_chunk(aes, key, header: bytes, plaintext: bytes, base_nonce: bytes, chunk_index: int) -> bytes:
+    """Encode the production v2 data payload; header is authenticated AAD."""
+    cipher = aes.new(key, aes.MODE_GCM, nonce=_derive_nonce(base_nonce, chunk_index))
+    cipher.update(header)
+    ciphertext, tag = cipher.encrypt_and_digest(plaintext)
+    return base_nonce + tag + ciphertext
+
+
 def _new_session_id() -> int:
     while True:
         value = secrets.randbits(32)
@@ -1412,14 +1420,9 @@ class UDPCameraClient:
                         payload_size,
                     )
                     if self.encrypt_udp:
-                        cipher = self.AES.new(
-                            self.udp_key,
-                            self.AES.MODE_GCM,
-                            nonce=_derive_nonce(base_nonce, chunk_index),
+                        payload = encode_data_chunk(
+                            self.AES, self.udp_key, header, plain, base_nonce, chunk_index
                         )
-                        cipher.update(header)
-                        ciphertext, tag = cipher.encrypt_and_digest(plain)
-                        payload = base_nonce + tag + ciphertext
                     else:
                         payload = plain
                     self._send_packet(header + payload)

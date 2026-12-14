@@ -14,6 +14,7 @@ from ultralytics import YOLO
 from core.config import load_config, validate_navigation_config
 from core.logger import setup_json_logger
 from core.safety import SafetyStatePublisher
+from core.navigation_state_contract import navigation_state
 from core.evidence_gate import GateConfig
 from core.navigation_cevg_adapter import evaluate_local_navigation
 from core.decision_recorder import write_decision
@@ -301,22 +302,15 @@ def main():
                 )
                 state_metadata["cevg_reason"] = cevg_decision.reason
                 state_metadata["cevg_age_s"] = cevg_decision.age_s
-                if cevg_decision.action == "GUIDE":
-                    safety.guidance(path_points=len(path), **state_metadata)
-                else:
-                    safety.degraded(
-                        "cevg_abstention", path_points=len(path), **state_metadata
-                    )
-            elif not path:
-                safety.stop("path_not_found", **state_metadata)
-            elif map_is_metric and localization_is_metric and localization_fresh:
-                safety.guidance(path_points=len(path), **state_metadata)
-            else:
-                safety.degraded(
-                    "uncalibrated_or_stale_geometry",
-                    path_points=len(path),
-                    **state_metadata,
-                )
+            state, reason = navigation_state(
+                frame_present=True, pose_present=True, path_present=bool(path),
+                metric_map=map_is_metric, metric_pose=localization_is_metric,
+                fresh_pose=localization_fresh, cevg_enabled=cevg_config is not None,
+                cevg_permits=bool(cevg_config is not None and path and cevg_decision.action == "GUIDE"),
+            )
+            if path:
+                state_metadata["path_points"] = len(path)
+            safety.publish(state, reason, **state_metadata)
 
             if research_trace_path:
                 legacy_guidance = bool(path and map_is_metric and localization_is_metric and localization_fresh)
