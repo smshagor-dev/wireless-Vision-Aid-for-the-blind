@@ -1,0 +1,17 @@
+{
+  "evidence": "production_receiver_in_process_generated_faults",
+  "git_commit": "47b02d172145b2202a48f16c2814ab519cabf14e",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+  "python": "3.12.16",
+  "seed": 20261214,
+  "runs": 5,
+  "frames_per_case": 200,
+  "rows": 7000,
+  "retained_auth_replay_checks": 35,
+  "peak_process_rss_raw": 32456,
+  "rss_scope": "whole harness; KiB on Linux, bytes on macOS",
+  "sha256": {
+    "fault_frames.csv": "ffb59b48ddc406aaeec9cdd4cb67e37e0e684f2ded3bb4867bf93cd299dc8844",
+    "summary.json": "2968b76c25a0f897a45d410acdfae3d020d0c9021a09e481ae01f29a13c9c546"
+  }
+}

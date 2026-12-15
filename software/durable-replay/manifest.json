@@ -1,0 +1,14 @@
+{
+  "evidence": "host_filesystem_durable_frame_admission_not_device_e2e",
+  "git_commit": "47b02d172145b2202a48f16c2814ab519cabf14e",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+  "python": "3.12.16",
+  "runs": 5,
+  "frames_per_run": 300,
+  "rows": 3000,
+  "restart_checks": 5,
+  "sha256": {
+    "commit_timings.csv": "8126821de723b6e1ec50c9a78bd13f471ce5d81b1f59df17bcd92cc5eadcb251",
+    "summary.json": "1ddf124c03507ced54a9865279d3f3cc31d7a17514a5337e49ff6b00e67b2d63"
+  }
+}

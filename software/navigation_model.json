@@ -1,0 +1,11 @@
+{
+  "model": "memoryless_boolean_snapshot",
+  "valuations": 256,
+  "one_step_pairs": 65536,
+  "state_counts": {
+    "STOP": 224,
+    "DEGRADED": 29,
+    "GUIDANCE_AVAILABLE": 3
+  },
+  "violations": 0
+}

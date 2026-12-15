@@ -1,0 +1,16 @@
+{
+  "source_revision": "47b02d172145b2202a48f16c2814ab519cabf14e",
+  "analysis": "paired-run percentile bootstrap, exploratory small n",
+  "replicates": 10000,
+  "seed": 515,
+  "comparisons": 69,
+  "sha256": {
+    "packet_completion.png": "4c7145606ff9b592722fbdbe7900ecd3f291e3abb63cdd9e9de6607d51312a19",
+    "packet_completion.svg": "7cc29892466213c29714f6ef7d6ddce72cdf4e3de6bf27242f718ff7cf7f38db",
+    "paired_run_statistics.csv": "0c411ecb262e1303f35e8c5006de191c0724180c912c7e19756c4254925dcf11",
+    "paired_transport_latency.png": "694c3a8916f390db674b8d373cdcdb3a1219109df44920cc20930bf976dfd688",
+    "paired_transport_latency.svg": "49df0e3918f8307353c10952fd799cfd7c9c21d03b6e18a1e540d705d26d0fe0",
+    "resource_rss_timeseries.png": "899b9186d5eaabf1494728a49329da8f5ca603089fce618560ed16ecd17ea010",
+    "resource_rss_timeseries.svg": "d12279fa5b450529c9940826202516477aee07e8591d20aa71e6477f89e813ca"
+  }
+}

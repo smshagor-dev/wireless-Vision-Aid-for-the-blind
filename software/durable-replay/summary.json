@@ -1,0 +1,16 @@
+{
+  "legacy": {
+    "rows": 1500,
+    "mean_run_ms": 0.001977759333333333,
+    "mean_run_p95_ms": 0.00147,
+    "mean_run_p99_ms": 0.003379,
+    "mean_run_cpu_ms": 0.0020193526666666666
+  },
+  "durable": {
+    "rows": 1500,
+    "mean_run_ms": 1.127497862,
+    "mean_run_p95_ms": 1.1796046,
+    "mean_run_p99_ms": 6.9654717999999995,
+    "mean_run_cpu_ms": 0.280618886
+  }
+}

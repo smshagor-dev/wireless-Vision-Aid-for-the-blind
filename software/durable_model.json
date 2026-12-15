@@ -1,0 +1,8 @@
+{
+  "model": "bounded_abstract_durable_admission",
+  "states": 31,
+  "transitions": 558,
+  "violations": 0,
+  "max_counter": 3,
+  "max_frame": 3
+}

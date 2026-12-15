@@ -1,0 +1,93 @@
+{
+  "nominal": {
+    "datagrams": 4000,
+    "expected": 1000,
+    "completed": 1000,
+    "invalid_crypto": 0,
+    "replays": 0,
+    "duplicates": 0,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.201869216,
+    "mean_cpu_ms": 0.201937493
+  },
+  "reordered": {
+    "datagrams": 4000,
+    "expected": 1000,
+    "completed": 1000,
+    "invalid_crypto": 0,
+    "replays": 0,
+    "duplicates": 0,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.203220002,
+    "mean_cpu_ms": 0.20329781400000002
+  },
+  "duplicate": {
+    "datagrams": 5000,
+    "expected": 1000,
+    "completed": 1000,
+    "invalid_crypto": 0,
+    "replays": 0,
+    "duplicates": 1000,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.2510971,
+    "mean_cpu_ms": 0.251157201
+  },
+  "tampered_then_valid": {
+    "datagrams": 5000,
+    "expected": 1000,
+    "completed": 1000,
+    "invalid_crypto": 1000,
+    "replays": 0,
+    "duplicates": 0,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.252211583,
+    "mean_cpu_ms": 0.252289736
+  },
+  "missing_chunk": {
+    "datagrams": 3000,
+    "expected": 0,
+    "completed": 0,
+    "invalid_crypto": 0,
+    "replays": 0,
+    "duplicates": 0,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 8,
+    "mean_elapsed_ms": 0.15233669,
+    "mean_cpu_ms": 0.152334263
+  },
+  "completed_replay": {
+    "datagrams": 8000,
+    "expected": 1000,
+    "completed": 1000,
+    "invalid_crypto": 0,
+    "replays": 4000,
+    "duplicates": 0,
+    "unauthenticated": 0,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.210220941,
+    "mean_cpu_ms": 0.210256998
+  },
+  "unauthenticated_source": {
+    "datagrams": 4000,
+    "expected": 0,
+    "completed": 0,
+    "invalid_crypto": 0,
+    "replays": 0,
+    "duplicates": 0,
+    "unauthenticated": 4000,
+    "frames": 1000,
+    "max_inflight": 0,
+    "mean_elapsed_ms": 0.006251925,
+    "mean_cpu_ms": 0.006232205
+  }
+}

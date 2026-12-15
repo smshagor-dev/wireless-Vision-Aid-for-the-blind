@@ -1,0 +1,40 @@
+{
+  "measured_revision": "47b02d172145b2202a48f16c2814ab519cabf14e",
+  "source_runs": [
+    49404877256,
+    49412582622
+  ],
+  "artifact_ids": [
+    16814323272,
+    16815013594,
+    16818118024
+  ],
+  "scope": "generated software evidence; not physical data",
+  "sha256": {
+    "analysis/manifest.json": "8dc13a20ceee82b5cb6f73d345c4e65166cd09c5b5c662ed51f77b71ad4701a0",
+    "analysis/packet_completion.png": "4c7145606ff9b592722fbdbe7900ecd3f291e3abb63cdd9e9de6607d51312a19",
+    "analysis/packet_completion.svg": "7cc29892466213c29714f6ef7d6ddce72cdf4e3de6bf27242f718ff7cf7f38db",
+    "analysis/paired_run_statistics.csv": "0c411ecb262e1303f35e8c5006de191c0724180c912c7e19756c4254925dcf11",
+    "analysis/paired_transport_latency.png": "694c3a8916f390db674b8d373cdcdb3a1219109df44920cc20930bf976dfd688",
+    "analysis/paired_transport_latency.svg": "49df0e3918f8307353c10952fd799cfd7c9c21d03b6e18a1e540d705d26d0fe0",
+    "analysis/resource_rss_timeseries.png": "899b9186d5eaabf1494728a49329da8f5ca603089fce618560ed16ecd17ea010",
+    "analysis/resource_rss_timeseries.svg": "d12279fa5b450529c9940826202516477aee07e8591d20aa71e6477f89e813ca",
+    "longer/manifest.json": "0c8fc17470ee5c9325aeffd864dda4da83fc655e01f2beedf74b153191e4ba34",
+    "longer/resource_timeseries.csv": "4429b5b32163bce1a37b213f0e4f0c65c3c625a9877f964e4a327d3858c8aa2b",
+    "longer/summary.json": "43e0b8d6b10631835f9b2edcef292647b18c416d59ff3ae0753d4c86271cc91e",
+    "software/durable-replay/commit_timings.csv": "8126821de723b6e1ec50c9a78bd13f471ce5d81b1f59df17bcd92cc5eadcb251",
+    "software/durable-replay/manifest.json": "c03be1eb44b6a9820e17f9fca5ac2c6b850c3b975bd2f7a3ed5d08f216413f77",
+    "software/durable-replay/summary.json": "1ddf124c03507ced54a9865279d3f3cc31d7a17514a5337e49ff6b00e67b2d63",
+    "software/durable_model.json": "1a7e4a9ea12dd442ab1fd67e6edc8b65773fa2f3b782710f2c5bd67c577a56ea",
+    "software/navigation_model.json": "4db614482b69ebca9a78c373b68c2c427e3ea3d5c8b567f2d8b0e5902c26d982",
+    "software/receiver-faults/fault_frames.csv": "ffb59b48ddc406aaeec9cdd4cb67e37e0e684f2ded3bb4867bf93cd299dc8844",
+    "software/receiver-faults/manifest.json": "323685f9dd1851ed7466b9923aa626d542ba0588b171156fc6d4087e384889dd",
+    "software/receiver-faults/summary.json": "2968b76c25a0f897a45d410acdfae3d020d0c9021a09e481ae01f29a13c9c546",
+    "software/resource-profile/manifest.json": "0cfde843420b6ea22ce9a2828dbe0171d64ba89fa47853576702d4421bd716c9",
+    "software/resource-profile/resource_timeseries.csv": "7d8d5f42547944169da60e4467aef4eb0886aeac3ef16969de436a08649e0735",
+    "software/resource-profile/summary.json": "b83dc027a8228f1844881ef86753e33101368bdd1917563cbf4108a237676189",
+    "software/udp-v2/manifest.json": "08249fb0fdf9fe6e11f8ec9b9dcfe15506009306715409766bfe71ae0e7a9f7d",
+    "software/udp-v2/raw_frames.csv": "80455646a9002d0599f6c038e83c1b59a3a914748065619e5e42432f56d1ee34",
+    "software/udp-v2/run_summary.csv": "3bdf68710160e5f596eb28c8e2f074bb35860cadafd86511c5e6d79c375b995c"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "legacy_30": {
+    "runs": 3,
+    "completed": 450,
+    "missed_slots": 0,
+    "scheduled_slots": 450,
+    "rss_change_kib_by_run": [
+      4,
+      4,
+      4
+    ],
+    "mean_run_fps": 30.00595659854395,
+    "mean_run_cpu_one_core_pct": 7.427361857964877,
+    "max_sample_rss_kib": 29544,
+    "max_process_peak_rss_kib": 29412
+  },
+  "legacy_60": {
+    "runs": 3,
+    "completed": 900,
+    "missed_slots": 0,
+    "scheduled_slots": 900,
+    "rss_change_kib_by_run": [
+      4,
+      0,
+      4
+    ],
+    "mean_run_fps": 60.01123279559424,
+    "mean_run_cpu_one_core_pct": 14.578271149932554,
+    "max_sample_rss_kib": 29640,
+    "max_process_peak_rss_kib": 29428
+  },
+  "durable_30": {
+    "runs": 3,
+    "completed": 421,
+    "missed_slots": 29,
+    "scheduled_slots": 450,
+    "rss_change_kib_by_run": [
+      4,
+      4,
+      4
+    ],
+    "mean_run_fps": 28.07168822664105,
+    "mean_run_cpu_one_core_pct": 8.435160427031601,
+    "max_sample_rss_kib": 30180,
+    "max_process_peak_rss_kib": 30080
+  },
+  "durable_60": {
+    "runs": 3,
+    "completed": 847,
+    "missed_slots": 53,
+    "scheduled_slots": 900,
+    "rss_change_kib_by_run": [
+      4,
+      4,
+      4
+    ],
+    "mean_run_fps": 56.47648899103364,
+    "mean_run_cpu_one_core_pct": 16.075455921588507,
+    "max_sample_rss_kib": 30212,
+    "max_process_peak_rss_kib": 30064
+  }
+}
