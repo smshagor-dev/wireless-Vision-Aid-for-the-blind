@@ -1,0 +1,60 @@
+name: WVAB immutable-source evidence archive
+on:
+  push:
+    branches: [research/cevg-evidence-valid-guidance]
+    paths:
+      - .github/workflows/wvab-evidence-archive.yml
+      - research/archive_verified_evidence.py
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: wvab-evidence-archive-47b02d1
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49404877256
+          name: wvab-v2-measured-software-evidence
+          path: ${{ runner.temp }}/wvab-input/software
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49404877256
+          name: wvab-longer-paced-software-evidence
+          path: ${{ runner.temp }}/wvab-input/longer
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49412582622
+          name: wvab-verified-statistics-and-figures
+          path: ${{ runner.temp }}/wvab-input/analysis
+      - name: Verify and stage generated research files
+        run: python -m research.archive_verified_evidence --input "$RUNNER_TEMP/wvab-input" --out "$RUNNER_TEMP/wvab-archive"
+      - name: Create non-force archival branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=research/evidence-archive-47b02d1
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git fetch --depth=1 origin "$branch"
+            git show FETCH_HEAD:ARCHIVE_MANIFEST.json > "$RUNNER_TEMP/existing.json"
+            cmp "$RUNNER_TEMP/existing.json" "$RUNNER_TEMP/wvab-archive/ARCHIVE_MANIFEST.json"
+            echo "Archive branch already exists with matching manifest; no update."
+            exit 0
+          fi
+          git switch --orphan "$branch"
+          cp -a "$RUNNER_TEMP/wvab-archive/." .
+          git add -f -- README.md ARCHIVE_MANIFEST.json software longer analysis
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Archive verified generated WVAB software evidence at 47b02d1'
+          git push origin "HEAD:refs/heads/$branch"
+          git rev-parse HEAD

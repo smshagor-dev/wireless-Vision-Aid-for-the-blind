@@ -25,6 +25,18 @@ import time
 
 from core.font_paths import overlay_font_candidates
 from core.proximity import classify_bbox_proximity
+from core.capture_metadata import extract_capture_envelope
+from core.udp_capture_trace import write_capture_trace
+from core.audio_timing_trace import record_tts_timing, record_tts_event
+from core.sync_interval_trace import write_sync_interval
+from core.evidence_gate import GateConfig
+from core.remote_guidance_release import release_remote_guidance, release_remote_obstacle_warning
+from core.clock_offset_bounds import FourTimestampExchange, infer_offset_interval
+from core.remote_capture_proof import CaptureProof
+from core.udp_clock_wire import (
+    REQUEST_CHUNK_INDEX, RESPONSE_CHUNK_INDEX,
+    encode_request, decode_response,
+)
 from core.security import normalize_control_host, resolve_control_token, verify_secret
 from core.udp_protocol import (
     AUTH_FRAME_ID,
@@ -102,6 +114,14 @@ def _derive_nonce(base_nonce: bytes, chunk_index: int) -> bytes:
     counter = int.from_bytes(nonce[8:12], "big")
     nonce[8:12] = ((counter + int(chunk_index)) & 0xFFFFFFFF).to_bytes(4, "big")
     return bytes(nonce)
+
+
+def encode_data_chunk(aes, key, header: bytes, plaintext: bytes, base_nonce: bytes, chunk_index: int) -> bytes:
+    """Encode the production v2 data payload; header is authenticated AAD."""
+    cipher = aes.new(key, aes.MODE_GCM, nonce=_derive_nonce(base_nonce, chunk_index))
+    cipher.update(header)
+    ciphertext, tag = cipher.encrypt_and_digest(plaintext)
+    return base_nonce + tag + ciphertext
 
 
 def _new_session_id() -> int:
@@ -327,6 +347,35 @@ class UDPVisionServer:
         self.retired_sessions = OrderedDict()
         self.seen_auth_nonces = OrderedDict()
         self.last_completed_frame = {}
+        # Opt-in research frame metadata. Tick values are ESP32 uptime, not
+        # independently synchronized receiver capture-time estimates.
+        self.capture_metadata_v3 = _bool_env("WVAB_RESEARCH_CAPTURE_METADATA_V3", "0")
+        self.last_capture_tick_us = None
+        self.capture_trace_path = os.environ.get("WVAB_RESEARCH_UDP_CAPTURE_TRACE_PATH", "").strip()
+        self.audio_trace_path = os.environ.get("WVAB_RESEARCH_TTS_TIMING_TRACE_PATH", "").strip()
+        self.audio_event_path = os.environ.get("WVAB_RESEARCH_TTS_EVENT_PATH", "").strip()
+        self.sync_trace_path = os.environ.get("WVAB_RESEARCH_SYNC_TRACE_PATH", "").strip()
+        self._current_capture_context = None
+        self.remote_cevg_enabled = _bool_env("WVAB_RESEARCH_REMOTE_CEVG_ENABLED", "0")
+        self.remote_cevg_config = GateConfig(
+            max_age_s=float(os.environ.get("WVAB_RESEARCH_REMOTE_CEVG_MAX_AGE_S", "0.5")),
+            min_confidence=float(os.environ.get("WVAB_RESEARCH_REMOTE_CEVG_MIN_CONFIDENCE", "0.5")),
+        ) if self.remote_cevg_enabled else None
+        self.remote_cevg_last_reason = "not_enabled"
+        self.sync_pending = {}
+        self.sync_exchanges = {}
+        self.sync_last_request = {}
+        if self.remote_cevg_enabled and (
+            not self.capture_metadata_v3 or not self.encrypt_udp or not self.require_auth
+        ):
+            raise RuntimeError(
+                "remote CEVG requires authenticated encrypted UDP with V3 capture metadata"
+            )
+        if self.remote_cevg_enabled:
+            self.logger.warning(
+                "Research remote CEVG enabled: audio fail-closed until authenticated per-frame "
+                "capture proof and clock mapping are connected."
+            )
 
         self.model = YOLO(ensure_local_model(model_path, offline=OFFLINE_MODE))
         self.language = (language or "en").strip().lower()
@@ -487,33 +536,77 @@ class UDPVisionServer:
     def _resolve_speech_language(self, requested):
         return requested if requested in self._installed_tts_languages() else "en"
 
+    def _trace_speech_event(self, payload, event, timestamp=None):
+        path = getattr(self, "audio_event_path", "")
+        if not path or payload[2] is None:
+            return
+        try:
+            session_id, frame_id, capture_us = payload[2]
+            record_tts_event(
+                path, session_id=session_id, frame_id=frame_id,
+                sender_capture_tick_us=capture_us,
+                enqueue_monotonic_s=payload[1],
+                event=event,
+                event_monotonic_s=time.monotonic() if timestamp is None else timestamp,
+            )
+        except (OSError, ValueError) as exc:
+            self.logger.warning("TTS event trace unavailable: %s", type(exc).__name__)
+
     def _tts_worker(self):
         stale_s = float(os.environ.get("WVAB_UDP_TTS_STALE_MS", "700")) / 1000.0
         while not self.tts_stop.is_set():
             try:
-                text, created = self.speech_queue.get(timeout=0.2)
+                payload = self.speech_queue.get(timeout=0.2)
+                text, created, context = payload
             except queue.Empty:
                 continue
             if stale_s > 0 and time.monotonic() - created > stale_s:
+                self._trace_speech_event(payload, "dropped_stale")
                 continue
             try:
+                tts_started = time.monotonic()
+                self._trace_speech_event(payload, "engine_call_start", tts_started)
                 self.tts_engine.say(text)
                 self.tts_engine.runAndWait()
+                tts_finished = time.monotonic()
+                self._trace_speech_event(payload, "engine_return", tts_finished)
+                if self.audio_trace_path and context is not None:
+                    try:
+                        session_id, frame_id, capture_us = context
+                        record_tts_timing(
+                            self.audio_trace_path,
+                            session_id=session_id, frame_id=frame_id,
+                            sender_capture_tick_us=capture_us,
+                            enqueue_receiver_monotonic_s=created,
+                            tts_start_monotonic_s=tts_started,
+                            tts_engine_return_monotonic_s=tts_finished,
+                        )
+                    except (OSError, ValueError) as exc:
+                        self.logger.warning("TTS trace unavailable: %s", type(exc).__name__)
             except Exception:
+                self._trace_speech_event(payload, "engine_error")
                 self.logger.exception("TTS error")
 
     def _speak(self, text):
         if not self.enable_tts:
             return
-        payload = (text, time.monotonic())
+        payload = (text, time.monotonic(), self._current_capture_context)
         try:
             self.speech_queue.put_nowait(payload)
+            self._trace_speech_event(payload, "enqueued", payload[1])
         except queue.Full:
             try:
-                self.speech_queue.get_nowait()
+                displaced = self.speech_queue.get_nowait()
+            except queue.Empty:
+                # The worker may have consumed the old item since put failed.
+                displaced = None
+            if displaced is not None:
+                self._trace_speech_event(displaced, "dropped_replaced")
+            try:
                 self.speech_queue.put_nowait(payload)
-            except Exception:
-                pass
+                self._trace_speech_event(payload, "enqueued", payload[1])
+            except queue.Full:
+                self._trace_speech_event(payload, "dropped_queue_full")
 
     def _stop_tts(self):
         self.tts_stop.set()
@@ -535,13 +628,15 @@ class UDPVisionServer:
     def _retire_session(self, addr, session_id):
         self._remember_bounded(self.retired_sessions, (addr, session_id), MAX_RETIRED_SESSIONS)
         self.last_completed_frame.pop((addr, session_id), None)
+        for table_name in ("sync_pending", "sync_exchanges", "sync_last_request"):
+            getattr(self, table_name, {}).pop((addr, session_id), None)
 
     def _bind_session(self, addr, session_id, now):
         current = self.sessions.get(addr)
-        if current is not None and current["session_id"] != session_id:
-            self._retire_session(addr, current["session_id"])
         if (addr, session_id) in self.retired_sessions:
             return False
+        if current is not None and current["session_id"] != session_id:
+            self._retire_session(addr, current["session_id"])
         if current is None and len(self.sessions) >= MAX_AUTH_CLIENTS:
             oldest_addr = min(self.sessions, key=lambda key: self.sessions[key]["last_seen"])
             old = self.sessions.pop(oldest_addr)
@@ -561,7 +656,6 @@ class UDPVisionServer:
             return False
         if time.monotonic() - state["authenticated_at"] > self.auth_ttl_s:
             return False
-        state["last_seen"] = time.monotonic()
         return True
 
     def _handle_auth(self, session_id: int, header: bytes, payload: bytes, addr) -> bool:
@@ -600,6 +694,122 @@ class UDPVisionServer:
         self.last_valid_packet_mono = now
         return True
 
+
+    def _send_clock_challenge(self, addr, session_id):
+        """Send nonce-bound AEAD clock query only to an authenticated session."""
+        if not self.remote_cevg_enabled or not self._is_authed(addr, session_id):
+            return False
+        key = (addr, session_id)
+        now = time.monotonic()
+        if now - self.sync_last_request.get(key, float("-inf")) < 1.5:
+            return False
+        challenge = secrets.token_bytes(16)
+        r1_us = time.monotonic_ns() // 1000
+        plaintext = encode_request(challenge, r1_us)
+        header = pack_header(
+            session_id, AUTH_FRAME_ID, 0, REQUEST_CHUNK_INDEX,
+            NONCE_SIZE + TAG_SIZE + len(plaintext),
+        )
+        nonce = self.get_random_bytes(NONCE_SIZE)
+        cipher = self.AES.new(self.udp_key, self.AES.MODE_GCM, nonce=nonce)
+        cipher.update(header)
+        ciphertext, tag = cipher.encrypt_and_digest(plaintext)
+        try:
+            self.sock.sendto(header + nonce + tag + ciphertext, addr)
+        except OSError:
+            return False
+        self.sync_pending[key] = (challenge, r1_us, now)
+        self.sync_last_request[key] = now
+        return True
+
+    def _handle_clock_response(self, addr, session_id, header, payload, arrival_us):
+        """Accept a single verified nonce/session-bound response, never raw timing."""
+        key = (addr, session_id)
+        pending = self.sync_pending.get(key)
+        if pending is None or not self._is_authed(addr, session_id):
+            return False
+        challenge, r1_us, sent_mono = pending
+        if time.monotonic() - sent_mono > 1.0:
+            self.sync_pending.pop(key, None)
+            return False
+        if len(payload) <= NONCE_SIZE + TAG_SIZE:
+            return False
+        nonce = payload[:NONCE_SIZE]
+        tag = payload[NONCE_SIZE:NONCE_SIZE + TAG_SIZE]
+        ciphertext = payload[NONCE_SIZE+TAG_SIZE:]
+        try:
+            cipher = self.AES.new(self.udp_key, self.AES.MODE_GCM, nonce=nonce)
+            cipher.update(header)
+            clear = cipher.decrypt_and_verify(ciphertext, tag)
+            returned_challenge, returned_r1, s2_us, s3_us = decode_response(clear)
+        except Exception:
+            return False
+        if not hmac.compare_digest(returned_challenge, challenge) or returned_r1 != r1_us:
+            return False
+        self.sync_pending.pop(key, None)
+        exchange = FourTimestampExchange(
+            receiver_request_s=r1_us / 1e6,
+            sender_received_s=s2_us / 1e6,
+            sender_replied_s=s3_us / 1e6,
+            receiver_reply_received_s=arrival_us / 1e6,
+            authenticated_exchange=True,
+            same_nonce_and_session=True,
+        )
+        try:
+            interval = infer_offset_interval(exchange)
+        except ValueError:
+            return False
+        self.sync_exchanges[key] = exchange
+        if getattr(self, "sync_trace_path", ""):
+            try:
+                write_sync_interval(
+                    self.sync_trace_path,
+                    session_id=session_id,
+                    receiver_reply_received_monotonic_s=exchange.receiver_reply_received_s,
+                    receiver_minus_sender_offset_lower_s=interval.lower_s,
+                    receiver_minus_sender_offset_upper_s=interval.upper_s,
+                )
+            except OSError as exc:
+                self.logger.warning("Sync trace unavailable: %s", type(exc).__name__)
+        return True
+
+    def _evaluate_remote_warning(self, addr, session_id, frame_id, capture_tick_us, confidence):
+        """Release only descriptive hazard warnings, never path navigation."""
+        from core.remote_capture_proof import evaluate_remote_from_exchange
+        key = (addr, session_id)
+        exchange = self.sync_exchanges.get(key)
+        if capture_tick_us is None or exchange is None:
+            decision = release_remote_obstacle_warning(
+                None, confidence=confidence, config=self.remote_cevg_config
+            )
+            self.remote_cevg_last_reason = decision.reason
+            return False
+        # This proof is derived only from a successful AEAD challenge/response
+        # on this transport session and authenticated frame envelope.
+        from core.clock_offset_bounds import infer_offset_interval
+        try:
+            interval = infer_offset_interval(exchange)
+            sync_age = time.monotonic() - exchange.receiver_reply_received_s
+            if not 0 <= sync_age <= 5.0:
+                raise ValueError("sync interval expired")
+            drift_margin = sync_age * 50.0e-6
+            proof = CaptureProof(
+                sender_capture_s=capture_tick_us / 1e6,
+                receiver_decision_s=time.monotonic(),
+                offset_lower_s=interval.lower_s - drift_margin,
+                offset_upper_s=interval.upper_s + drift_margin,
+                trusted_clock_mapping=True,
+                authenticated_frame=True,
+                matched_session_and_frame=True,
+            )
+        except ValueError:
+            proof = None
+        decision = release_remote_obstacle_warning(
+            proof, confidence=confidence, config=self.remote_cevg_config
+        )
+        self.remote_cevg_last_reason = decision.reason
+        return decision.action == "GUIDE"
+
     def _cleanup_state(self, frame_buffers):
         now = time.monotonic()
         for key in [key for key, value in frame_buffers.items() if now - value["created"] > FRAME_BUFFER_TIMEOUT_S]:
@@ -629,9 +839,7 @@ class UDPVisionServer:
         base_nonce = payload[:NONCE_SIZE]
         tag = payload[NONCE_SIZE:NONCE_SIZE + TAG_SIZE]
         ciphertext = payload[NONCE_SIZE + TAG_SIZE:]
-        if entry["base_nonce"] is None:
-            entry["base_nonce"] = base_nonce
-        elif not hmac.compare_digest(base_nonce, entry["base_nonce"]):
+        if entry["base_nonce"] is not None and not hmac.compare_digest(base_nonce, entry["base_nonce"]):
             raise ValueError("frame chunks use inconsistent base nonces")
         cipher = self.AES.new(
             self.udp_key,
@@ -639,7 +847,84 @@ class UDPVisionServer:
             nonce=_derive_nonce(base_nonce, chunk_index),
         )
         cipher.update(header)
-        return cipher.decrypt_and_verify(ciphertext, tag)
+        plain = cipher.decrypt_and_verify(ciphertext, tag)
+        entry["base_nonce"] = base_nonce
+        return plain
+
+    def _ingest_data_chunk(self, frame_buffers, addr, header, payload):
+        """Authenticate before mutating bounded assembly state.
+
+        Returns (status, completed_bytes_or_none). The caller validates any
+        capture envelope and commits a completed frame before decoding.
+        """
+        try:
+            session_id, frame_id, total, index, size = unpack_header(header)
+        except ValueError:
+            return "invalid_shape", None
+        if frame_id == AUTH_FRAME_ID or not valid_frame_shape(total, index, size, len(header) + len(payload)):
+            return "invalid_shape", None
+        if not self._is_authed(addr, session_id):
+            return "unauthenticated", None
+        replay_key = (addr, session_id)
+        if not frame_id_is_newer(frame_id, self.last_completed_frame.get(replay_key)):
+            return "replay", None
+        key = (addr, session_id, frame_id)
+        now = time.monotonic()
+        entry = frame_buffers.get(key)
+        if entry is not None and now - entry["created"] > FRAME_BUFFER_TIMEOUT_S:
+            frame_buffers.pop(key, None)
+            entry = None
+        # Work on an isolated nonce field until the GCM tag has been verified.
+        candidate = {"base_nonce": entry["base_nonce"] if entry is not None else None}
+        try:
+            plain = self._decrypt_chunk(header, payload, candidate, index)
+        except Exception:
+            return "invalid_crypto", None
+        if entry is not None and entry["total"] != total:
+            return "conflicting_shape", None
+        if entry is None:
+            self._evict_excess_frames(frame_buffers, addr, session_id)
+            entry = {"total": total, "chunks": {}, "created": now,
+                     "base_nonce": candidate["base_nonce"], "bytes": 0}
+            frame_buffers[key] = entry
+        existing = entry["chunks"].get(index)
+        if existing is not None:
+            return ("duplicate" if hmac.compare_digest(existing, plain) else "conflicting_chunk"), None
+        if entry["bytes"] + len(plain) > MAX_FRAME_BYTES:
+            frame_buffers.pop(key, None)
+            return "oversize", None
+        entry["chunks"][index] = plain
+        entry["bytes"] += len(plain)
+        self.last_valid_packet_mono = now
+        if self.require_auth:
+            self.sessions[addr]["last_seen"] = now
+        if len(entry["chunks"]) != total:
+            return "partial", None
+        data = b"".join(entry["chunks"][i] for i in range(total))
+        frame_buffers.pop(key, None)
+        return "complete", data
+
+    def _commit_completed_frame(self, frame_buffers, addr, session_id, frame_id):
+        self.last_completed_frame[(addr, session_id)] = frame_id
+        for stale_key in list(frame_buffers):
+            if (stale_key[0] == addr and stale_key[1] == session_id
+                    and not frame_id_is_newer(stale_key[2], frame_id)):
+                frame_buffers.pop(stale_key, None)
+        return True
+
+    def _maintain_receiver(self, frame_buffers, last_cleanup):
+        """Run independently of packet acceptance (including rejected traffic)."""
+        now = time.monotonic()
+        if self.remote_cevg_enabled:
+            for source_addr, session in tuple(self.sessions.items()):
+                self._send_clock_challenge(source_addr, session["session_id"])
+        if now - last_cleanup >= 1.0:
+            self._cleanup_state(frame_buffers)
+            last_cleanup = now
+        frame_idle = now - self.last_frame_mono
+        if self.watchdog_server_frame_idle_s > 0 and frame_idle > self.watchdog_server_frame_idle_s:
+            raise RuntimeError(f"watchdog: no completed video frame for {frame_idle:.1f}s")
+        return last_cleanup
 
     def _set_language(self, language):
         language = str(language or "").strip().lower()
@@ -755,7 +1040,7 @@ class UDPVisionServer:
             return True
         return False
 
-    def _process_frame(self, frame):
+    def _process_frame(self, frame, *, allow_speech=True, speech_permission=None):
         started = time.monotonic()
         results = self.model(frame, verbose=False)
         detections = []
@@ -768,7 +1053,16 @@ class UDPVisionServer:
                 class_name = self.model.names[class_id]
                 if not self.all_objects and class_name not in self.critical_objects:
                     continue
-                detections.append({"class_name": class_name, "bbox": box.xyxy[0].cpu().numpy()})
+                detections.append({"class_name": class_name, "bbox": box.xyxy[0].cpu().numpy(), "confidence": confidence})
+
+        if speech_permission is not None:
+            try:
+                # Detection-score surrogate; not calibrated warning correctness.
+                allow_speech = bool(speech_permission(max(
+                    (float(row["confidence"]) for row in detections), default=0.0
+                )))
+            except Exception:
+                allow_speech = False
 
         tracks = self.tracker.update(detections) if self.tracker else [
             {"id": None, "class_name": item["class_name"], "bbox": item["bbox"], "hits": 1}
@@ -784,7 +1078,7 @@ class UDPVisionServer:
             spoken_name = self._translate(class_name, self.speech_language)
             spoken_direction = self._phrase(direction_key, self.speech_language)
             announcement_key = f"{class_name}:{direction}:{track.get('id')}"
-            if self._should_announce(announcement_key):
+            if allow_speech and self._should_announce(announcement_key):
                 if proximity.label == "immediate":
                     message = f"Warning {spoken_name} {spoken_direction}"
                 elif proximity.label == "close":
@@ -852,9 +1146,11 @@ class UDPVisionServer:
 
         try:
             while not stop_event.is_set():
+                last_cleanup = self._maintain_receiver(frame_buffers, last_cleanup)
                 packet = addr = None
                 try:
                     packet, addr = self.sock.recvfrom(65536)
+                    packet_received_us = time.monotonic_ns() // 1000
                 except socket.timeout:
                     pass
 
@@ -876,65 +1172,36 @@ class UDPVisionServer:
                                     for stale_key in list(frame_buffers):
                                         if stale_key[0] == addr and stale_key[1] != session_id:
                                             frame_buffers.pop(stale_key, None)
+                                if self.remote_cevg_enabled:
+                                    self._send_clock_challenge(addr, session_id)
                         continue
 
-                    if not valid_frame_shape(total_chunks, chunk_index, payload_size, len(packet)):
-                        continue
-                    if not self._is_authed(addr, session_id):
-                        continue
-                    replay_key = (addr, session_id)
-                    if not frame_id_is_newer(frame_id, self.last_completed_frame.get(replay_key)):
-                        continue
-
-                    key = (addr, session_id, frame_id)
-                    entry = frame_buffers.get(key)
-                    if entry is None:
-                        self._evict_excess_frames(frame_buffers, addr, session_id)
-                        entry = {
-                            "total": total_chunks,
-                            "chunks": {},
-                            "created": time.monotonic(),
-                            "base_nonce": None,
-                            "bytes": 0,
-                        }
-                        frame_buffers[key] = entry
-                    elif entry["total"] != total_chunks:
-                        frame_buffers.pop(key, None)
+                    if frame_id == AUTH_FRAME_ID and total_chunks == 0:
+                        if (self.remote_cevg_enabled and
+                            chunk_index == RESPONSE_CHUNK_INDEX and
+                            payload_size == len(payload)):
+                            self._handle_clock_response(
+                                addr, session_id, header, payload, packet_received_us
+                            )
                         continue
 
-                    try:
-                        plain = self._decrypt_chunk(header, payload, entry, chunk_index)
-                    except Exception:
-                        frame_buffers.pop(key, None)
-                        continue
-
-                    existing = entry["chunks"].get(chunk_index)
-                    if existing is not None:
-                        if not hmac.compare_digest(existing, plain):
-                            frame_buffers.pop(key, None)
-                        continue
-                    if entry["bytes"] + len(plain) > MAX_FRAME_BYTES:
-                        frame_buffers.pop(key, None)
-                        continue
-                    entry["chunks"][chunk_index] = plain
-                    entry["bytes"] += len(plain)
-                    self.last_valid_packet_mono = time.monotonic()
-
-                    if len(entry["chunks"]) == total_chunks:
-                        try:
-                            data = b"".join(entry["chunks"][index] for index in range(total_chunks))
-                        except KeyError:
-                            frame_buffers.pop(key, None)
+                    status, data = self._ingest_data_chunk(frame_buffers, addr, header, payload)
+                    if status == "complete":
+                        sender_tick_us = None
+                        if self.capture_metadata_v3:
+                            try:
+                                sender_tick_us, data = extract_capture_envelope(
+                                    data,
+                                    expected_session_id=session_id,
+                                    expected_frame_id=frame_id,
+                                )
+                            except ValueError:
+                                continue
+                            # Sender uptime is authenticated frame metadata,
+                            # NOT a synchronized end-to-end freshness proof.
+                            self.last_capture_tick_us = sender_tick_us
+                        if not self._commit_completed_frame(frame_buffers, addr, session_id, frame_id):
                             continue
-                        frame_buffers.pop(key, None)
-                        self.last_completed_frame[replay_key] = frame_id
-                        for stale_key in list(frame_buffers):
-                            if (
-                                stale_key[0] == addr
-                                and stale_key[1] == session_id
-                                and not frame_id_is_newer(stale_key[2], frame_id)
-                            ):
-                                frame_buffers.pop(stale_key, None)
 
                         frame = self.cv2.imdecode(
                             self.np.frombuffer(data, dtype=self.np.uint8),
@@ -942,8 +1209,35 @@ class UDPVisionServer:
                         )
                         if frame is None:
                             continue
+
                         self.last_frame_mono = time.monotonic()
-                        processed = self._process_frame(frame)
+                        decode_completed_mono = self.last_frame_mono
+                        speech_permission = None
+                        if self.remote_cevg_enabled:
+                            speech_permission = lambda confidence: self._evaluate_remote_warning(
+                                addr, session_id, frame_id, sender_tick_us, confidence
+                            )
+                        self._current_capture_context = (session_id, frame_id, sender_tick_us)
+                        try:
+                            processed = self._process_frame(
+                                frame, speech_permission=speech_permission
+                            )
+                        finally:
+                            self._current_capture_context = None
+                        if sender_tick_us is not None and self.capture_trace_path:
+                            try:
+                                write_capture_trace(
+                                    self.capture_trace_path,
+                                    session_id=session_id,
+                                    frame_id=frame_id,
+                                    sender_capture_uptime_us=sender_tick_us,
+                                    receiver_decode_monotonic_s=decode_completed_mono,
+                                    receiver_processing_end_monotonic_s=time.monotonic(),
+                                )
+                            except OSError as exc:
+                                self.logger.warning(
+                                    "Remote capture trace unavailable: %s", type(exc).__name__
+                                )
                         self.frame_count += 1
                         now = time.monotonic()
                         recent_frame_times.append(now)
@@ -961,13 +1255,6 @@ class UDPVisionServer:
                             if self.cv2.waitKey(1) & 0xFF == ord("q"):
                                 stop_event.set()
 
-                now = time.monotonic()
-                if now - last_cleanup >= 1.0:
-                    self._cleanup_state(frame_buffers)
-                    last_cleanup = now
-                frame_idle = now - self.last_frame_mono
-                if self.watchdog_server_frame_idle_s > 0 and frame_idle > self.watchdog_server_frame_idle_s:
-                    raise RuntimeError(f"watchdog: no completed video frame for {frame_idle:.1f}s")
         finally:
             stop_event.set()
             self.control_stop.set()
@@ -1174,14 +1461,9 @@ class UDPCameraClient:
                         payload_size,
                     )
                     if self.encrypt_udp:
-                        cipher = self.AES.new(
-                            self.udp_key,
-                            self.AES.MODE_GCM,
-                            nonce=_derive_nonce(base_nonce, chunk_index),
+                        payload = encode_data_chunk(
+                            self.AES, self.udp_key, header, plain, base_nonce, chunk_index
                         )
-                        cipher.update(header)
-                        ciphertext, tag = cipher.encrypt_and_digest(plain)
-                        payload = base_nonce + tag + ciphertext
                     else:
                         payload = plain
                     self._send_packet(header + payload)

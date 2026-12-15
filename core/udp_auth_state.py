@@ -158,6 +158,7 @@ class ReplayStateStore:
         if current is not None and counter <= current["auth_counter"]:
             return False
 
+        previous = self.sessions.copy()
         self.sessions[key] = {
             "auth_counter": counter,
             "next_frame_id": next_id,
@@ -165,5 +166,9 @@ class ReplayStateStore:
         self.sessions.move_to_end(key)
         while len(self.sessions) > self.max_sessions:
             self.sessions.popitem(last=False)
-        self._save()
+        try:
+            self._save()
+        except Exception:
+            self.sessions = previous
+            raise
         return True

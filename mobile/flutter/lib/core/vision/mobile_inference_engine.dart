@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 
+import '../telemetry/research_telemetry.dart';
 import 'detection.dart';
 import 'yolo_v8_parser.dart';
 
@@ -72,11 +73,15 @@ class OnnxMobileInferenceEngine implements InferenceEngine {
       throw ArgumentError.value(nchwInput.length, 'nchwInput.length', 'Expected $expectedLength floats.');
     }
 
-    final input = await OrtValue.fromList(nchwInput, [1, 3, inputSize, inputSize]);
-    final stopwatch = Stopwatch()..start();
+    final span = ResearchTelemetry.instance.begin('onnx_tensor_to_detections');
+    var success = false;
+    OrtValue? input;
     Map<String, OrtValue>? outputs;
     try {
-      outputs = await session.run({session.inputNames.first: input});
+      final tensor = await OrtValue.fromList(nchwInput, [1, 3, inputSize, inputSize]);
+      input = tensor;
+      final stopwatch = Stopwatch()..start();
+      outputs = await session.run({session.inputNames.first: tensor});
       stopwatch.stop();
       final output = outputs[session.outputNames.first];
       if (output == null) throw StateError('WVAB ONNX model did not produce its primary output.');
@@ -87,13 +92,21 @@ class OnnxMobileInferenceEngine implements InferenceEngine {
         inputSize: inputSize,
         confidenceThreshold: confidenceThreshold,
       );
+      success = true;
       return MobileInferenceResult(detections: detections, inferenceDuration: stopwatch.elapsed);
     } finally {
-      await input.dispose();
-      if (outputs != null) {
-        for (final value in outputs.values) {
-          await value.dispose();
+      try {
+        await input?.dispose();
+        if (outputs != null) {
+          for (final value in outputs.values) {
+            await value.dispose();
+          }
         }
+      } catch (_) {
+        success = false;
+        rethrow;
+      } finally {
+        span?.finish(success: success);
       }
     }
   }

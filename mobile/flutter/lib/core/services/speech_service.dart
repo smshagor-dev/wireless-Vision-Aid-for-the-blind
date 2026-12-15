@@ -1,5 +1,7 @@
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../telemetry/research_telemetry.dart';
+
 abstract interface class SpeechService {
   Future<void> initialize(String languageCode);
   Future<void> setLanguage(String languageCode);
@@ -47,9 +49,16 @@ class FlutterTtsSpeechService implements SpeechService {
   @override
   Future<void> speak(String message) async {
     if (message.trim().isEmpty) return;
-    await _engine.stop();
-    await _engine.setVolume(1.0);
-    await _engine.speak(message);
+    final span = ResearchTelemetry.instance.begin('tts_plugin_call');
+    var success = false;
+    try {
+      await _engine.stop();
+      await _engine.setVolume(1.0);
+      final result = await _engine.speak(message);
+      success = result == 1;
+    } finally {
+      span?.finish(success: success);
+    }
   }
 
   @override
