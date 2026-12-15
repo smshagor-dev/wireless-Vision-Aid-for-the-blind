@@ -1,0 +1,29 @@
+name: CEVG held-out baseline and ablation evidence
+on:
+  push:
+    branches: [research/cevg-evidence-valid-guidance]
+    paths:
+      - research/heldout_warning_ablation.py
+      - tests/test_heldout_warning_ablation.py
+      - .github/workflows/cevg-heldout-ablation.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  heldout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-ci.txt
+      - run: python -m pytest -q tests/test_heldout_warning_ablation.py
+      - run: python -m research.heldout_warning_ablation --train-runs 10 --test-runs 30 --frames 1000 --out heldout-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cevg-heldout-baselines-ablation
+          path: heldout-evidence/
+          retention-days: 90
+          if-no-files-found: error
